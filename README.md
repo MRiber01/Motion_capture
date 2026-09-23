@@ -40,12 +40,10 @@ import mediapipe as mp
 import matplotlib.pyplot as plt
 from IPython.display import display, clear_output
 
-# Initialize MediaPipe Pose
 mp_pose = mp.solutions.pose
 pose = mp_pose.Pose(static_image_mode=False, model_complexity=1, min_detection_confidence=0.5)
 mp_drawing = mp.solutions.drawing_utils
 
-# Joint labeling array
 JOINT_NAMES = [
     "Nose", "Left Eye Inner", "Left Eye", "Left Eye Outer", "Right Eye Inner",
     "Right Eye", "Right Eye Outer", "Left Ear", "Right Ear", "Mouth Left",
@@ -56,7 +54,6 @@ JOINT_NAMES = [
     "Right Heel", "Left Foot Index", "Right Foot Index"
 ]
 
-# Find active camera hardware indices safely
 cap = None
 for camera_index in range(3):
     cap = cv2.VideoCapture(camera_index)
@@ -67,7 +64,6 @@ for camera_index in range(3):
 else:
     cap = None
 
-# Video Processing Framework
 if cap and cap.isOpened():
     fig, ax = plt.subplots(figsize=(10, 8))
     try:
