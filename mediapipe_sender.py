@@ -86,9 +86,10 @@ if cap and cap.isOpened():
                         # 2D Screen Pixel Mapping (Absolute coordinates matching webcam resolution)
                         cx = int(landmark.x * w)
                         cy = int((1.0 - landmark.y) * h) # Invert Y for Unity coordinate alignment
-                        
-                        # Send strictly 2 dimensions [X, Y]
-                        data_packet[joint_name] = [cx, cy]
+                        cz = landmark.z # 3D depth information
+
+                        # Send strictly 3 dimensions [X, Y, Z]
+                        data_packet[joint_name] = [cx, cy, cz]
                         
                         if landmark.visibility > 0.5:
                             local_cy = int(landmark.y * h) # Keep native Y orientation strictly for local display labels
@@ -103,7 +104,7 @@ if cap and cap.isOpened():
                 ack = client.recv(128)
 
                 if should_update_text:
-                    text_handle.update({"text/plain": f"Frame: {frame_count} | Streaming {len(data_packet)} pure 2D pixel coordinates to Unity."}, raw=True)
+                    text_handle.update({"text/plain": f"Frame: {frame_count} | Streaming {len(data_packet)} pure 3D coordinates to Unity."}, raw=True)
             else:
                 if should_update_text:
                     text_handle.update({"text/plain": "Searching for human profile structure..."}, raw=True)
