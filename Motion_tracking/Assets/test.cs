@@ -1,3 +1,4 @@
+
 using UnityEngine;
 using System;
 using System.Collections.Generic;
@@ -5,12 +6,18 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
+using System.Globalization;
 
 public class Server
 {
     private TcpListener listener;
-    private List<TcpClient> clients = new List<TcpClient>();
+    private readonly List<TcpClient> clients =
+        new List<TcpClient>();
+
+    private readonly object clientsLock = new object();
+
     private test unityMain;
+    private volatile bool running;
 
     public Server(test mainScript)
     {
@@ -19,123 +26,228 @@ public class Server
 
     public void Start(int port)
     {
-        IPAddress ipAddress = IPAddress.Parse("127.0.0.1");
-        listener = new TcpListener(ipAddress, port);
-        listener.Start();   
-        Debug.Log("Server Started on Localhost. Port: " + port);
-        Thread acceptThread = new Thread(AcceptClients) { IsBackground = true };
+        listener = new TcpListener(
+            IPAddress.Loopback,
+            port
+        );
+
+        listener.Start();
+        running = true;
+
+        Debug.Log("Server started on port " + port);
+
+        Thread acceptThread = new Thread(AcceptClients)
+        {
+            IsBackground = true
+        };
+
         acceptThread.Start();
     }
-    
+
     private void AcceptClients()
     {
-        while(true)
+        while (running)
         {
             try
             {
-                TcpClient client = listener.AcceptTcpClient();
-                clients.Add(client);
-                Debug.Log("Python Client Connected!");
+                TcpClient client =
+                    listener.AcceptTcpClient();
 
-                Thread clientThread = new Thread(() => HandleClient(client)) { IsBackground = true };
+                lock (clientsLock)
+                {
+                    clients.Add(client);
+                }
+
+                Debug.Log("Python client connected!");
+
+                Thread clientThread = new Thread(
+                    () => HandleClient(client)
+                )
+                {
+                    IsBackground = true
+                };
+
                 clientThread.Start();
             }
-            catch (Exception) { break; }
+            catch (SocketException)
+            {
+                if (!running)
+                    break;
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
         }
     }
 
     private void HandleClient(TcpClient client)
     {
-        NetworkStream stream = client.GetStream();
-        byte[] buffer = new byte[65536]; 
-        int bytesRead;
-
         try
         {
-            while ((bytesRead = stream.Read(buffer, 0, buffer.Length)) > 0)
+            using (NetworkStream stream = client.GetStream())
             {
-                string message = Encoding.UTF8.GetString(buffer, 0, bytesRead);
-                unityMain.UpdateTrackingData(message);
-                
-                byte[] response = Encoding.UTF8.GetBytes("ACK");
-                stream.Write(response, 0, response.Length);
+                byte[] buffer = new byte[8192];
+                StringBuilder pending = new StringBuilder();
+
+                while (running)
+                {
+                    int bytesRead = stream.Read(
+                        buffer,
+                        0,
+                        buffer.Length
+                    );
+
+                    if (bytesRead <= 0)
+                        break;
+
+                    pending.Append(
+                        Encoding.UTF8.GetString(
+                            buffer,
+                            0,
+                            bytesRead
+                        )
+                    );
+
+                    string accumulated = pending.ToString();
+                    int newlineIndex;
+
+                    while (
+                        (newlineIndex = accumulated.IndexOf('\n'))
+                        >= 0
+                    )
+                    {
+                        string message = accumulated
+                            .Substring(0, newlineIndex)
+                            .Trim();
+
+                        accumulated = accumulated.Substring(
+                            newlineIndex + 1
+                        );
+
+                        if (!string.IsNullOrEmpty(message))
+                        {
+                            unityMain.UpdateTrackingData(message);
+
+                            byte[] response =
+                                Encoding.UTF8.GetBytes("ACK");
+
+                            stream.Write(
+                                response,
+                                0,
+                                response.Length
+                            );
+                        }
+                    }
+
+                    pending.Clear();
+                    pending.Append(accumulated);
+                }
             }
         }
-        catch (Exception e) { Debug.Log("Client disconnected: " + e.Message); }
+        catch (Exception e)
+        {
+            if (running)
+                Debug.Log("Client disconnected: " + e.Message);
+        }
         finally
         {
-            stream.Close();
             client.Close();
-            clients.Remove(client);
+
+            lock (clientsLock)
+            {
+                clients.Remove(client);
+            }
         }
     }
 
     public void Stop()
     {
+        running = false;
+
         listener?.Stop();
-        foreach (var c in clients) c?.Close();
+
+        lock (clientsLock)
+        {
+            foreach (TcpClient client in clients)
+            {
+                client?.Close();
+            }
+
+            clients.Clear();
+        }
     }
 }
 
 public class test : MonoBehaviour
 {
     [Header("Tracking Parameters")]
-    public GameObject jointPrefab; 
+    public GameObject jointPrefab;
     public float movementScale = 0.02f;
+    public float depthScale = 1f;
     public float smoothSpeed = 25f;
 
-    [Header("Line Configurations")]
+    [Header("Line Configuration")]
     public Material lineMaterial;
     public float lineWidth = 0.05f;
     public Color lineColor = Color.green;
 
     private Server server;
+
     private string latestMessage = "";
     private readonly object queueLock = new object();
-    private Dictionary<string, Transform> spawnedJoints = new Dictionary<string, Transform>();
-    
-    // Structure to hold line data
-    private List<Tuple<string, string>> boneConnections = new List<Tuple<string, string>>();
-    private Dictionary<string, LineRenderer> activeBones = new Dictionary<string, LineRenderer>();
+
+    private Dictionary<string, Transform> spawnedJoints =
+        new Dictionary<string, Transform>();
+
+    private List<Tuple<string, string>> boneConnections =
+        new List<Tuple<string, string>>();
+
+    private Dictionary<string, LineRenderer> activeBones =
+        new Dictionary<string, LineRenderer>();
+
+    private HashSet<string> allowedJoints =
+        new HashSet<string>()
+        {
+            "Right Shoulder",
+            "Right Hip",
+            "Right Knee",
+            "Right Ankle",
+            "Right Heel",
+            "Right Foot Index"
+        };
 
     private void Start()
     {
         DefineSkeletonConnections();
+
         server = new Server(this);
         server.Start(5000);
     }
 
-    // Explicit structural mapping of the human skeletal connections
     private void DefineSkeletonConnections()
     {
-        // Face Structure
-        boneConnections.Add(new Tuple<string, string>("Left Eye", "Nose"));
-        boneConnections.Add(new Tuple<string, string>("Right Eye", "Nose"));
-        boneConnections.Add(new Tuple<string, string>("Left Eye", "Left Ear"));
-        boneConnections.Add(new Tuple<string, string>("Right Eye", "Right Ear"));
-        boneConnections.Add(new Tuple<string, string>("Mouth Left", "Mouth Right"));
+        boneConnections.Clear();
 
-        // Upper Torso & Arms
-        boneConnections.Add(new Tuple<string, string>("Left Shoulder", "Right Shoulder"));
-        boneConnections.Add(new Tuple<string, string>("Left Shoulder", "Left Elbow"));
-        boneConnections.Add(new Tuple<string, string>("Left Elbow", "Left Wrist"));
-        boneConnections.Add(new Tuple<string, string>("Right Shoulder", "Right Elbow"));
-        boneConnections.Add(new Tuple<string, string>("Right Elbow", "Right Wrist"));
+        boneConnections.Add(
+            Tuple.Create("Right Shoulder", "Right Hip")
+        );
 
-        // Lower Torso & Hips
-        boneConnections.Add(new Tuple<string, string>("Left Shoulder", "Left Hip"));
-        boneConnections.Add(new Tuple<string, string>("Right Shoulder", "Right Hip"));
-        boneConnections.Add(new Tuple<string, string>("Left Hip", "Right Hip"));
+        boneConnections.Add(
+            Tuple.Create("Right Hip", "Right Knee")
+        );
 
-        // Legs
-        boneConnections.Add(new Tuple<string, string>("Left Hip", "Left Knee"));
-        boneConnections.Add(new Tuple<string, string>("Left Knee", "Left Ankle"));
-        boneConnections.Add(new Tuple<string, string>("Left Ankle", "Left Heel"));
-        boneConnections.Add(new Tuple<string, string>("Left Ankle", "Left Foot Index"));
-        boneConnections.Add(new Tuple<string, string>("Right Hip", "Right Knee"));
-        boneConnections.Add(new Tuple<string, string>("Right Knee", "Right Ankle"));
-        boneConnections.Add(new Tuple<string, string>("Right Ankle", "Right Heel"));
-        boneConnections.Add(new Tuple<string, string>("Right Ankle", "Right Foot Index"));
+        boneConnections.Add(
+            Tuple.Create("Right Knee", "Right Ankle")
+        );
+
+        boneConnections.Add(
+            Tuple.Create("Right Ankle", "Right Heel")
+        );
+
+        boneConnections.Add(
+            Tuple.Create("Right Ankle", "Right Foot Index")
+        );
     }
 
     public void UpdateTrackingData(string message)
@@ -148,57 +260,106 @@ public class test : MonoBehaviour
 
     private void Update()
     {
-        string localCopy = "";
+        string localCopy;
+
         lock (queueLock)
         {
             localCopy = latestMessage;
         }
 
-        if (string.IsNullOrEmpty(localCopy)) return;
+        if (string.IsNullOrEmpty(localCopy))
+            return;
 
         try
         {
-            string clean = localCopy.Replace("{", "").Replace("}", "").Replace("\"", "");
-            string[] entries = clean.Split(new string[] { "]," }, StringSplitOptions.RemoveEmptyEntries);
+            string clean = localCopy
+                .Replace("{", "")
+                .Replace("}", "")
+                .Replace("\"", "");
 
-            foreach (var entry in entries)
+            string[] entries = clean.Split(
+                new string[] { "]," },
+                StringSplitOptions.RemoveEmptyEntries
+            );
+
+            foreach (string entry in entries)
             {
                 string[] parts = entry.Split(':');
-                if (parts.Length < 2) continue;
+
+                if (parts.Length < 2)
+                    continue;
 
                 string jointName = parts[0].Trim();
-                string coordsRaw = parts[1].Replace("[", "").Replace("]", "").Trim();
+
+                // Ignore any unwanted joints.
+                if (!allowedJoints.Contains(jointName))
+                    continue;
+
+                string coordsRaw = parts[1]
+                    .Replace("[", "")
+                    .Replace("]", "")
+                    .Trim();
+
                 string[] axis = coordsRaw.Split(',');
 
-                if (axis.Length >= 2)
-                {
-                    float x = float.Parse(axis[0], System.Globalization.CultureInfo.InvariantCulture);
-                    float y = float.Parse(axis[1], System.Globalization.CultureInfo.InvariantCulture);
-                    
-                    Vector3 targetPosition = new Vector3(x, y, 0f) * movementScale;
+                if (axis.Length < 3)
+                    continue;
 
-                    if (!spawnedJoints.ContainsKey(jointName))
-                    {
-                        GameObject obj = Instantiate(jointPrefab, targetPosition, Quaternion.identity);
-                        obj.name = jointName;
-                        obj.transform.parent = this.transform;
-                        spawnedJoints[jointName] = obj.transform;
-                    }
-                    else
-                    {
-                        spawnedJoints[jointName].position = Vector3.Lerp(
-                            spawnedJoints[jointName].position, 
-                            targetPosition, 
-                            Time.deltaTime * smoothSpeed
+                float x = float.Parse(
+                    axis[0],
+                    CultureInfo.InvariantCulture
+                );
+
+                float y = float.Parse(
+                    axis[1],
+                    CultureInfo.InvariantCulture
+                );
+
+                float z = float.Parse(
+                    axis[2],
+                    CultureInfo.InvariantCulture
+                );
+
+                Vector3 targetPosition = new Vector3(
+                    x * movementScale,
+                    y * movementScale,
+                    z * depthScale
+                );
+
+                if (!spawnedJoints.ContainsKey(jointName))
+                {
+                    GameObject obj = Instantiate(
+                        jointPrefab,
+                        targetPosition,
+                        Quaternion.identity
+                    );
+
+                    obj.name = jointName;
+                    obj.transform.parent = transform;
+
+                    spawnedJoints[jointName] = obj.transform;
+                }
+                else
+                {
+                    spawnedJoints[jointName].position =
+                        Vector3.Lerp(
+                            spawnedJoints[jointName].position,
+                            targetPosition,
+                            Mathf.Clamp01(
+                                Time.deltaTime * smoothSpeed
+                            )
                         );
-                    }
                 }
             }
 
-            // After adjusting joint updates, render connections
             DrawSkeletonBones();
         }
-        catch (Exception) { /* Bypass split latency frames gracefully */ }
+        catch (Exception e)
+        {
+            Debug.LogWarning(
+                "Tracking data parsing error: " + e.Message
+            );
+        }
     }
 
     private void DrawSkeletonBones()
@@ -208,43 +369,62 @@ public class test : MonoBehaviour
             string jointA = connection.Item1;
             string jointB = connection.Item2;
 
-            // Only overlay structural wire paths if both targets are present inside spatial coordinates mapping
-            if (spawnedJoints.ContainsKey(jointA) && spawnedJoints.ContainsKey(jointB))
+            if (
+                !spawnedJoints.ContainsKey(jointA) ||
+                !spawnedJoints.ContainsKey(jointB)
+            )
+                continue;
+
+            string boneKey = jointA + "_" + jointB;
+
+            Vector3 posA = spawnedJoints[jointA].position;
+            Vector3 posB = spawnedJoints[jointB].position;
+
+            if (!activeBones.ContainsKey(boneKey))
             {
-                string boneKey = jointA + "_" + jointB;
-                Vector3 posA = spawnedJoints[jointA].position;
-                Vector3 posB = spawnedJoints[jointB].position;
+                GameObject boneObj = new GameObject(
+                    "Bone_" + boneKey
+                );
 
-                if (!activeBones.ContainsKey(boneKey))
+                boneObj.transform.parent = transform;
+
+                LineRenderer lr =
+                    boneObj.AddComponent<LineRenderer>();
+
+                lr.positionCount = 2;
+                lr.useWorldSpace = true;
+
+                lr.startWidth = lineWidth;
+                lr.endWidth = lineWidth;
+
+                lr.startColor = lineColor;
+                lr.endColor = lineColor;
+
+                if (lineMaterial != null)
                 {
-                    // Construct an un-parented structural rendering path engine profile instance
-                    GameObject boneObj = new GameObject("Bone_" + boneKey);
-                    boneObj.transform.parent = this.transform;
-                    LineRenderer lr = boneObj.AddComponent<LineRenderer>();
-                    
-                    // Style structural line visual aesthetics profiles
-                    lr.startWidth = lineWidth;
-                    lr.endWidth = lineWidth;
-                    lr.positionCount = 2;
-                    lr.startColor = lineColor;
-                    lr.endColor = lineColor;
-                    
-                    if (lineMaterial != null)
-                        lr.material = lineMaterial;
-                    else
-                        lr.material = new Material(Shader.Find("Sprites/Default"));
-
-                    activeBones[boneKey] = lr;
+                    lr.material = lineMaterial;
+                }
+                else
+                {
+                    lr.material = new Material(
+                        Shader.Find("Sprites/Default")
+                    );
                 }
 
-                // Push positional vector matrix layout tracking changes into component properties elements 
-                activeBones[boneKey].SetPosition(0, posA);
-                activeBones[boneKey].SetPosition(1, posB);
+                activeBones[boneKey] = lr;
             }
+
+            activeBones[boneKey].SetPosition(0, posA);
+            activeBones[boneKey].SetPosition(1, posB);
         }
     }
 
     private void OnApplicationQuit()
+    {
+        server?.Stop();
+    }
+
+    private void OnDestroy()
     {
         server?.Stop();
     }
