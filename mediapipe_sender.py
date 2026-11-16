@@ -3,7 +3,6 @@ import cv2
 import mediapipe as mp
 import socket
 import json
-from IPython.display import clear_output, DisplayHandle
 
 # ============================================================
 # 1. NETWORK CONFIGURATION
@@ -21,6 +20,7 @@ try:
     print("Successfully connected to Unity!")
 except Exception as e:
     print(f"Connection failed: {e}")
+    client.close()
     raise SystemExit(1)
 
 # ============================================================
@@ -28,7 +28,6 @@ except Exception as e:
 # ============================================================
 
 mp_pose = mp.solutions.pose
-mp_drawing = mp.solutions.drawing_utils
 
 pose = mp_pose.Pose(
     static_image_mode=False,
@@ -37,23 +36,44 @@ pose = mp_pose.Pose(
     min_tracking_confidence=0.5
 )
 
-# Only right-side joints, shoulder down.
-RIGHT_JOINTS = {
+# Both sides of the body, shoulder down.
+JOINTS = {
+    # RIGHT SIDE
     "Right Shoulder": mp_pose.PoseLandmark.RIGHT_SHOULDER,
     "Right Hip": mp_pose.PoseLandmark.RIGHT_HIP,
     "Right Knee": mp_pose.PoseLandmark.RIGHT_KNEE,
     "Right Ankle": mp_pose.PoseLandmark.RIGHT_ANKLE,
     "Right Heel": mp_pose.PoseLandmark.RIGHT_HEEL,
-    "Right Foot Index": mp_pose.PoseLandmark.RIGHT_FOOT_INDEX
+    "Right Foot Index": mp_pose.PoseLandmark.RIGHT_FOOT_INDEX,
+
+    # LEFT SIDE
+    "Left Shoulder": mp_pose.PoseLandmark.LEFT_SHOULDER,
+    "Left Hip": mp_pose.PoseLandmark.LEFT_HIP,
+    "Left Knee": mp_pose.PoseLandmark.LEFT_KNEE,
+    "Left Ankle": mp_pose.PoseLandmark.LEFT_ANKLE,
+    "Left Heel": mp_pose.PoseLandmark.LEFT_HEEL,
+    "Left Foot Index": mp_pose.PoseLandmark.LEFT_FOOT_INDEX
 }
 
-RIGHT_CONNECTIONS = [
+CONNECTIONS = [
+    # RIGHT SIDE
     ("Right Shoulder", "Right Hip"),
     ("Right Hip", "Right Knee"),
     ("Right Knee", "Right Ankle"),
     ("Right Ankle", "Right Heel"),
-    ("Right Ankle", "Right Foot Index")
+    ("Right Ankle", "Right Foot Index"),
+
+    # LEFT SIDE
+    ("Left Shoulder", "Left Hip"),
+    ("Left Hip", "Left Knee"),
+    ("Left Knee", "Left Ankle"),
+    ("Left Ankle", "Left Heel"),
+    ("Left Ankle", "Left Foot Index")
 ]
+
+# Display colors (OpenCV uses BGR).
+RIGHT_COLOR = (0, 255, 0)
+LEFT_COLOR = (255, 180, 0)
 
 # ============================================================
 # 3. CAMERA INITIALIZATION
@@ -64,7 +84,10 @@ cap = None
 for camera_index in range(3):
     print(f"Trying camera {camera_index}...")
 
-    candidate = cv2.VideoCapture(camera_index, cv2.CAP_DSHOW)
+    candidate = cv2.VideoCapture(
+        camera_index,
+        cv2.CAP_DSHOW
+    )
 
     if candidate.isOpened():
         success, _ = candidate.read()
@@ -86,21 +109,13 @@ if cap is None:
 # 4. LIVE TRACKING AND TRANSMISSION
 # ============================================================
 
-image_handle = DisplayHandle()
-text_handle = DisplayHandle()
-
-image_handle.display(
-    {"text/plain": "Initializing video..."},
-    raw=True
-)
-
-text_handle.display(
-    {"text/plain": "Initializing tracking..."},
-    raw=True
-)
-
 frame_count = 0
-TEXT_UPDATE_INTERVAL = 6
+TEXT_UPDATE_INTERVAL = 60
+
+print("Tracking started.")
+print("Sending BOTH sides to Unity.")
+print("Unity Inspector controls which side is displayed.")
+print("Press Q in the camera window to stop.")
 
 try:
     while cap.isOpened():
@@ -112,6 +127,7 @@ try:
 
         frame_count += 1
 
+        # Mirror the webcam preview.
         frame = cv2.flip(frame, 1)
 
         h, w, _ = frame.shape
@@ -121,6 +137,7 @@ try:
             cv2.COLOR_BGR2RGB
         )
 
+        rgb_frame.flags.writeable = False
         results = pose.process(rgb_frame)
 
         if results.pose_landmarks:
@@ -129,12 +146,14 @@ try:
 
             data_packet = {}
             screen_points = {}
+            visibility_values = {}
 
-            # Extract only selected right-side landmarks.
-            for joint_name, joint_id in RIGHT_JOINTS.items():
+            # Extract all 12 joints.
+            for joint_name, joint_id in JOINTS.items():
 
                 landmark = landmarks[joint_id.value]
 
+                # Coordinates sent to Unity.
                 cx = int(landmark.x * w)
                 cy = int((1.0 - landmark.y) * h)
                 cz = float(landmark.z)
@@ -145,6 +164,7 @@ try:
                     cz
                 ]
 
+                # Coordinates for webcam preview.
                 screen_x = int(landmark.x * w)
                 screen_y = int(landmark.y * h)
 
@@ -153,13 +173,24 @@ try:
                     screen_y
                 )
 
+                visibility_values[joint_name] = (
+                    landmark.visibility
+                )
+
+                # Draw visible joints.
                 if landmark.visibility > 0.5:
+
+                    color = (
+                        RIGHT_COLOR
+                        if joint_name.startswith("Right")
+                        else LEFT_COLOR
+                    )
 
                     cv2.circle(
                         frame,
                         (screen_x, screen_y),
                         5,
-                        (0, 255, 0),
+                        color,
                         -1
                     )
 
@@ -169,25 +200,37 @@ try:
                         (screen_x + 8, screen_y - 8),
                         cv2.FONT_HERSHEY_SIMPLEX,
                         0.4,
-                        (255, 255, 0),
+                        color,
                         1
                     )
 
-            # Draw only the right-side skeletal bones.
-            for joint_a, joint_b in RIGHT_CONNECTIONS:
+            # Draw both sides of the skeleton.
+            for joint_a, joint_b in CONNECTIONS:
+
+                if (
+                    visibility_values[joint_a] <= 0.5
+                    or visibility_values[joint_b] <= 0.5
+                ):
+                    continue
 
                 point_a = screen_points[joint_a]
                 point_b = screen_points[joint_b]
+
+                color = (
+                    RIGHT_COLOR
+                    if joint_a.startswith("Right")
+                    else LEFT_COLOR
+                )
 
                 cv2.line(
                     frame,
                     point_a,
                     point_b,
-                    (0, 255, 0),
+                    color,
                     2
                 )
 
-            # Send only the six right-side joints.
+            # Send all 12 joints in one JSON packet.
             message = json.dumps(data_packet) + "\n"
 
             client.sendall(message.encode("utf-8"))
@@ -201,41 +244,36 @@ try:
                 )
 
             if frame_count % TEXT_UPDATE_INTERVAL == 0:
-
-                text_handle.update(
-                    {
-                        "text/plain":
-                        f"Frame: {frame_count}\n"
-                        f"Tracking: RIGHT SIDE ONLY\n"
-                        f"Joints transmitted: {len(data_packet)}"
-                    },
-                    raw=True
+                print(
+                    f"Frame: {frame_count} | "
+                    f"Tracking: BOTH SIDES | "
+                    f"Joints transmitted: {len(data_packet)}"
                 )
 
         else:
-
             if frame_count % TEXT_UPDATE_INTERVAL == 0:
-
-                text_handle.update(
-                    {
-                        "text/plain":
-                        "Searching for human pose..."
-                    },
-                    raw=True
-                )
+                print("Searching for human pose...")
 
         # Display webcam preview.
-        success, encoded = cv2.imencode(
-            ".jpg",
+        cv2.putText(
             frame,
-            [int(cv2.IMWRITE_JPEG_QUALITY), 75]
+            "Tracking: BOTH SIDES",
+            (10, 30),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (255, 255, 255),
+            2
         )
 
-        if success:
-            image_handle.update(
-                {"image/jpeg": encoded.tobytes()},
-                raw=True
-            )
+        cv2.imshow(
+            "MediaPipe Pose Tracking",
+            frame
+        )
+
+        # Press Q to close the tracking window.
+        if cv2.waitKey(1) & 0xFF == ord("q"):
+            print("Tracking stopped by user.")
+            break
 
 except KeyboardInterrupt:
     print("Tracking manually stopped.")
@@ -247,6 +285,6 @@ finally:
     cap.release()
     pose.close()
     client.close()
+    cv2.destroyAllWindows()
 
-    clear_output(wait=True)
     print("Tracking connections closed.")

@@ -119,6 +119,63 @@ NavMeshSettings:
     debug:
       m_Flags: 0
   m_NavMeshData: {fileID: 0}
+--- !u!1 &320303135
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 320303137}
+  - component: {fileID: 320303136}
+  m_Layer: 0
+  m_Name: PythonManager
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &320303136
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 320303135}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b342c9c562440884d9b387b39435cad7, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PythonScriptLauncher
+  pythonExecutable: C:\Users\Mathias\Documents\GitHub\Motion_capture\.venv\Scripts\python.exe
+  pythonScripts:
+  - scriptName: mediapipe_sender.py
+    scriptPath: C:\Users\Mathias\Documents\GitHub\Motion_capture/mediapipe_sender.py
+    launchOnStart: 1
+    arguments: 
+  - scriptName: Motion_tracking.ipynb
+    scriptPath: C:\Users\Mathias\Documents\GitHub\Motion_capture/mediapipe_sender.py
+    launchOnStart: 1
+    arguments: 
+  startupDelay: 2
+  stopProcessesOnExit: 1
+  showDebugLogs: 1
+--- !u!4 &320303137
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 320303135}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 1146.997, y: 0.00004, z: -1993.8743}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &330585543
 GameObject:
   m_ObjectHideFlags: 0
@@ -413,10 +470,14 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::test
   jointPrefab: {fileID: 8120565816879010533, guid: 7d4ea7a25636b084ab3c898a02a74d2a, type: 3}
-  movementScale: 3
+  movementScale: 0.02
+  depthScale: 0.02
   smoothSpeed: 25
+  displayedSide: 0
+  skeletonOffset: {x: 0, y: 0, z: 0}
+  recalibrateKey: 114
   lineMaterial: {fileID: 0}
-  lineWidth: 10
+  lineWidth: 0.05
   lineColor: {r: 0, g: 1, b: 0, a: 1}
 --- !u!4 &790418222
 Transform:
@@ -490,3 +551,4 @@ SceneRoots:
   - {fileID: 410087041}
   - {fileID: 832575519}
   - {fileID: 790418222}
+  - {fileID: 320303137}
