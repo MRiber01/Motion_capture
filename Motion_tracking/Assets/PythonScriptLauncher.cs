@@ -9,227 +9,92 @@ using System.IO;
 public class PythonScriptLauncher : MonoBehaviour
 {
     [Serializable]
-    public class PythonScriptEntry
+    public class PythonScript
     {
-        [Tooltip("Name used for logging.")]
-        public string scriptName = "Python Script";
-
-        [Tooltip("Absolute path or project-relative path to the .py file.")]
-        public string scriptPath = "";
-
-        [Tooltip("Launch this script when Unity starts.")]
+        public string name;
+        public string path;
+        public string arguments;
         public bool launchOnStart = true;
-
-        [Tooltip("Optional command-line arguments.")]
-        public string arguments = "";
     }
 
-    [Header("Python Configuration")]
-
-    [Tooltip("Full path to python.exe or 'python' if available in PATH.")]
     public string pythonExecutable = "python";
-
-    [Header("Scripts To Launch")]
-
-    [Tooltip("Add as many Python scripts as needed.")]
-    public List<PythonScriptEntry> pythonScripts =
-        new List<PythonScriptEntry>();
-
-    [Header("Startup Settings")]
-
-    [Tooltip("Seconds to wait before launching scripts.")]
-    [Min(0)]
+    public List<PythonScript> scripts = new List<PythonScript>();
     public float startupDelay = 1f;
+    public bool stopOnExit = true;
 
-    [Tooltip("Terminate launched Python processes when Play mode ends.")]
-    public bool stopProcessesOnExit = true;
+    private readonly List<Process> processes = new List<Process>();
+    private bool shuttingDown;
 
-    [Header("Debugging")]
-
-    public bool showDebugLogs = true;
-
-    private readonly List<Process> runningProcesses =
-        new List<Process>();
-
-    private Coroutine startupCoroutine;
-    private bool shuttingDown = false;
-
-    private void Start()
+    private IEnumerator Start()
     {
-        startupCoroutine = StartCoroutine(
-            LaunchScriptsAfterDelay()
-        );
-    }
+        yield return new WaitForSecondsRealtime(startupDelay);
 
-    private IEnumerator LaunchScriptsAfterDelay()
-    {
-        if (startupDelay > 0f)
+        foreach (var script in scripts)
         {
-            yield return new WaitForSecondsRealtime(startupDelay);
-        }
-
-        startupCoroutine = null;
-
-        foreach (PythonScriptEntry entry in pythonScripts)
-        {
-            if (!entry.launchOnStart)
-                continue;
-
-            LaunchPythonScript(entry);
+            if (script.launchOnStart)
+                Launch(script);
         }
     }
 
-    private void LaunchPythonScript(PythonScriptEntry entry)
+    private void Launch(PythonScript script)
     {
-        if (string.IsNullOrWhiteSpace(entry.scriptPath))
-        {
-            UnityEngine.Debug.LogWarning(
-                $"Python Launcher: No path specified for {entry.scriptName}"
-            );
-
+        if (string.IsNullOrWhiteSpace(script.path))
             return;
-        }
 
-        string resolvedPath;
+        string path = Path.IsPathRooted(script.path)
+            ? script.path
+            : Path.GetFullPath(Path.Combine(Application.dataPath, "..", script.path));
 
-        try
+        if (!File.Exists(path))
         {
-            resolvedPath = ResolveScriptPath(entry.scriptPath);
-        }
-        catch (Exception e)
-        {
-            UnityEngine.Debug.LogError(
-                $"Python Launcher: Invalid path for '{entry.scriptName}': {e.Message}"
-            );
-
-            return;
-        }
-
-        if (!File.Exists(resolvedPath))
-        {
-            UnityEngine.Debug.LogError(
-                $"Python Launcher: Script not found: {resolvedPath}"
-            );
-
+            UnityEngine.Debug.LogError($"Python script not found: {path}");
             return;
         }
 
         try
         {
-            ProcessStartInfo startInfo = new ProcessStartInfo
+            var info = new ProcessStartInfo
             {
                 FileName = pythonExecutable,
-
-                Arguments = QuoteArgument(resolvedPath) +
-                    (string.IsNullOrWhiteSpace(entry.arguments)
-                        ? ""
-                        : " " + entry.arguments),
-
-                WorkingDirectory =
-                    Path.GetDirectoryName(resolvedPath),
-
+                Arguments = $"\"{path}\" {script.arguments}",
+                WorkingDirectory = Path.GetDirectoryName(path),
                 UseShellExecute = false,
-
                 CreateNoWindow = true,
-
                 RedirectStandardOutput = false,
                 RedirectStandardError = false
             };
 
-            Process process = new Process
-            {
-                StartInfo = startInfo
-            };
+            var process = Process.Start(info);
 
-            if (process.Start())
-            {
-                runningProcesses.Add(process);
-
-                if (showDebugLogs)
-                {
-                    UnityEngine.Debug.Log(
-                        $"Python Launcher: Started '{entry.scriptName}' " +
-                        $"(PID: {process.Id})"
-                    );
-                }
-            }
-            else
-            {
-                process.Dispose();
-
-                UnityEngine.Debug.LogError(
-                    $"Python Launcher: Failed to start '{entry.scriptName}'"
-                );
-            }
+            if (process != null)
+                processes.Add(process);
         }
         catch (Exception e)
         {
-            UnityEngine.Debug.LogError(
-                $"Python Launcher: Error starting '{entry.scriptName}': {e.Message}"
-            );
+            UnityEngine.Debug.LogError($"Failed to start {script.name}: {e.Message}");
         }
     }
 
-    private string ResolveScriptPath(string path)
-    {
-        if (Path.IsPathRooted(path))
-        {
-            return Path.GetFullPath(path);
-        }
-
-        return Path.GetFullPath(
-            Path.Combine(
-                Application.dataPath,
-                "..",
-                path
-            )
-        );
-    }
-
-    private string QuoteArgument(string value)
-    {
-        return "\"" + value.Replace("\"", "\\\"") + "\"";
-    }
-
-    private void StopAllPythonProcesses()
+    private void StopProcesses()
     {
         if (shuttingDown)
             return;
 
         shuttingDown = true;
 
-        if (startupCoroutine != null)
-        {
-            StopCoroutine(startupCoroutine);
-            startupCoroutine = null;
-        }
-
-        if (!stopProcessesOnExit)
+        if (!stopOnExit)
             return;
 
-        foreach (Process process in runningProcesses)
+        foreach (var process in processes)
         {
             try
             {
                 if (!process.HasExited)
-                {
                     process.Kill();
-
-                    process.WaitForExit(2000);
-
-                    if (showDebugLogs)
-                    {
-                        UnityEngine.Debug.Log(
-                            $"Python Launcher: Stopped process {process.Id}"
-                        );
-                    }
-                }
             }
             catch (Exception e)
             {
-                UnityEngine.Debug.LogWarning(
-                    $"Python Launcher: Could not stop process: {e.Message}"
-                );
+                UnityEngine.Debug.LogWarning(e.Message);
             }
             finally
             {
@@ -237,16 +102,16 @@ public class PythonScriptLauncher : MonoBehaviour
             }
         }
 
-        runningProcesses.Clear();
+        processes.Clear();
     }
 
     private void OnApplicationQuit()
     {
-        StopAllPythonProcesses();
+        StopProcesses();
     }
 
     private void OnDestroy()
     {
-        StopAllPythonProcesses();
+        StopProcesses();
     }
 }

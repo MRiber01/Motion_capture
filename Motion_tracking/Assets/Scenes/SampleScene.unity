@@ -149,18 +149,17 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PythonScriptLauncher
   pythonExecutable: C:\Users\Mathias\Documents\GitHub\Motion_capture\.venv\Scripts\python.exe
-  pythonScripts:
-  - scriptName: mediapipe_sender.py
-    scriptPath: C:\Users\Mathias\Documents\GitHub\Motion_capture/mediapipe_sender.py
-    launchOnStart: 1
+  scripts:
+  - name: Motion_tracking.ipynb
+    path: C:\Users\Mathias\Documents\GitHub\Motion_capture/Motion_tracking.ipynb
     arguments: 
-  - scriptName: Motion_tracking.ipynb
-    scriptPath: C:\Users\Mathias\Documents\GitHub\Motion_capture/mediapipe_sender.py
     launchOnStart: 1
+  - name: mediapipe_sender.py
+    path: C:\Users\Mathias\Documents\GitHub\Motion_capture/mediapipe_sender.py
     arguments: 
+    launchOnStart: 1
   startupDelay: 2
-  stopProcessesOnExit: 1
-  showDebugLogs: 1
+  stopOnExit: 1
 --- !u!4 &320303137
 Transform:
   m_ObjectHideFlags: 0
