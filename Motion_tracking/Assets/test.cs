@@ -8,6 +8,8 @@ using System.Text;
 using System.Threading;
 using System.Globalization;
 using UnityEngine.InputSystem;
+using UnityEngine.UI;
+
 
 public class Server
 {
@@ -183,6 +185,11 @@ public class test : MonoBehaviour
     public float depthScale = 0.02f;
     public float smoothSpeed = 25f;
 
+    [Header("Video Feed")]
+    public RawImage videoDisplay;
+    private Texture2D videoTexture;
+
+
     [Header("Body Side Selection")]
 
     [Tooltip("Choose which side of the body to display.")]
@@ -226,6 +233,13 @@ public class test : MonoBehaviour
 
     private void Start()
     {
+
+    if (videoDisplay != null)
+        {
+            videoTexture = new Texture2D(2, 2);
+            videoDisplay.texture = videoTexture;
+        }
+
         previousSide = displayedSide;
 
         ConfigureTrackingSide();
@@ -309,7 +323,7 @@ public class test : MonoBehaviour
         }
     }
 
-    private void Update()
+        private void Update()
     {
         // Detect changes made in the Inspector.
         if (displayedSide != previousSide)
@@ -318,7 +332,7 @@ public class test : MonoBehaviour
         }
 
         if (Keyboard.current != null &&
-     Keyboard.current.rKey.wasPressedThisFrame)
+            Keyboard.current.rKey.wasPressedThisFrame)
         {
             isCalibrated = false;
             Debug.Log("Skeleton recalibration requested.");
@@ -334,6 +348,33 @@ public class test : MonoBehaviour
 
         if (string.IsNullOrEmpty(localCopy))
             return;
+
+        // Extract "frame" Base64 JPEG and render to RawImage
+        int frameKeyIdx = localCopy.IndexOf("\"frame\":");
+        if (frameKeyIdx >= 0)
+        {
+            int quoteStart = localCopy.IndexOf('"', frameKeyIdx + 8) + 1;
+            int quoteEnd = localCopy.IndexOf('"', quoteStart);
+
+            if (quoteStart > 0 && quoteEnd > quoteStart && videoTexture != null)
+            {
+                string base64Jpg = localCopy.Substring(quoteStart, quoteEnd - quoteStart);
+                byte[] jpgBytes = Convert.FromBase64String(base64Jpg);
+                videoTexture.LoadImage(jpgBytes);
+            }
+
+            // Strip "frame" so ParseTrackingData sees the exact JSON format it expects
+            int commaBefore = localCopy.LastIndexOf(',', frameKeyIdx);
+            if (commaBefore >= 0)
+            {
+                localCopy = localCopy.Remove(commaBefore, (quoteEnd + 1) - commaBefore);
+            }
+            else
+            {
+                // Only "frame" was sent (no human pose detected in this frame)
+                return;
+            }
+        }
 
         try
         {
