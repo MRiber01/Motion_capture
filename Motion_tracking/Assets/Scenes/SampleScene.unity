@@ -250,10 +250,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: b342c9c562440884d9b387b39435cad7, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PythonScriptLauncher
-  pythonExecutable: D:\Kode\Motion_capture\.venv\Scripts\python.exe
+  pythonExecutable: C:\Users\Mathias\Documents\GitHub\Motion_capture\.venv\Scripts\python.exe
   scripts:
   - name: mediapipe_sender.py
-    path: D:\Kode\Motion_capture\mediapipe_sender.py
+    path: C:\Users\Mathias\Documents\GitHub\Motion_capture\mediapipe_sender.py
     arguments: 
     launchOnStart: 1
   startupDelay: 2
@@ -748,14 +748,14 @@ RectTransform:
   m_GameObject: {fileID: 1674752115}
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_LocalScale: {x: 1.7777778, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 23818507}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0.5, y: 0.5}
   m_AnchorMax: {x: 0.5, y: 0.5}
-  m_AnchoredPosition: {x: -454.19998, y: -174.5}
+  m_AnchoredPosition: {x: -454.19998, y: 0}
   m_SizeDelta: {x: 100, y: 100}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &1674752118
@@ -806,8 +806,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WebcamFeed
   deviceIndex: 0
-  requestedWidth: 1280
-  requestedHeight: 720
+  requestedWidth: 1920
+  requestedHeight: 1080
   requestedFPS: 30
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
