@@ -250,11 +250,11 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: b342c9c562440884d9b387b39435cad7, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PythonScriptLauncher
-  pythonExecutable: C:\Users\Mathias\Documents\GitHub\Motion_capture\.venv\Scripts\python.exe
+  pythonExecutable: 
   scripts:
   - name: mediapipe_sender.py
-    path: C:\Users\Mathias\Documents\GitHub\Motion_capture\mediapipe_sender.py
-    arguments: 
+    path: mediapipe_sender.py
+    arguments: --no-preview
     launchOnStart: 1
   startupDelay: 2
   stopOnExit: 1
@@ -626,6 +626,7 @@ GameObject:
   m_Component:
   - component: {fileID: 790418222}
   - component: {fileID: 790418221}
+  - component: {fileID: 790418223}
   m_Layer: 0
   m_Name: MediaPipeManager
   m_TagString: Untagged
@@ -649,7 +650,7 @@ MonoBehaviour:
   movementScale: 0.02
   depthScale: 0.02
   smoothSpeed: 25
-  videoDisplay: {fileID: 0}
+  webcamFeed: {fileID: 1674752120}
   displayedSide: 0
   skeletonOffset: {x: 0, y: 0, z: 0}
   recalibrateKey: 114
@@ -671,6 +672,27 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &790418223
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 790418220}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 13b23cbc1834aa04088d11dd1c5b08f5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FootJointContacts
+  collisionCamera: {fileID: 330585545}
+  planeDistance: 10
+  jointRadius: 0.18
+  contactEntered:
+    m_PersistentCalls:
+      m_Calls: []
+  contactExited:
+    m_PersistentCalls:
+      m_Calls: []
 --- !u!1 &832575517
 GameObject:
   m_ObjectHideFlags: 0
@@ -732,6 +754,8 @@ GameObject:
   - component: {fileID: 1674752119}
   - component: {fileID: 1674752118}
   - component: {fileID: 1674752120}
+  - component: {fileID: 1674752122}
+  - component: {fileID: 1674752121}
   m_Layer: 5
   m_Name: WebcamFeed
   m_TagString: Untagged
@@ -748,15 +772,15 @@ RectTransform:
   m_GameObject: {fileID: 1674752115}
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1.7777778, y: 1, z: 1}
+  m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 23818507}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0.5, y: 0.5}
-  m_AnchorMax: {x: 0.5, y: 0.5}
-  m_AnchoredPosition: {x: -454.19998, y: 0}
-  m_SizeDelta: {x: 100, y: 100}
+  m_AnchorMin: {x: 0, y: 0}
+  m_AnchorMax: {x: 0, y: 0}
+  m_AnchoredPosition: {x: 0, y: 0}
+  m_SizeDelta: {x: 0, y: 0}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &1674752118
 MonoBehaviour:
@@ -765,14 +789,14 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1674752115}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 1344c3c82d62a2a41a3576d8abb8e3ea, type: 3}
   m_Name: 
   m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.RawImage
   m_Material: {fileID: 0}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
-  m_RaycastTarget: 1
+  m_RaycastTarget: 0
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
   m_OnCullStateChanged:
@@ -805,10 +829,35 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 11359ded080ee6d4c98cda706d3133fb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WebcamFeed
-  deviceIndex: 0
-  requestedWidth: 1920
-  requestedHeight: 1080
-  requestedFPS: 30
+  footJointContacts: {fileID: 790418223}
+--- !u!114 &1674752121
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1674752115}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3312d7739989d2b4e91e6319e9a96d76, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.RectMask2D
+  m_Padding: {x: 0, y: 0, z: 0, w: 0}
+  m_Softness: {x: 0, y: 0}
+--- !u!114 &1674752122
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1674752115}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 86710e43de46f6f4bac7c8e50813a599, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.AspectRatioFitter
+  m_AspectMode: 3
+  m_AspectRatio: 1.7777778
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

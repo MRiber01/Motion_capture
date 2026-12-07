@@ -2,17 +2,18 @@
 using UnityEngine;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
-using System.Globalization;
 using UnityEngine.InputSystem;
-using UnityEngine.UI;
 
 
 public class Server
 {
+    private static readonly byte[] Acknowledgment = Encoding.UTF8.GetBytes("ACK");
     private TcpListener listener;
 
     private readonly List<TcpClient> clients =
@@ -55,6 +56,12 @@ public class Server
 
                 lock (clientsLock)
                 {
+                    if (!running)
+                    {
+                        client.Close();
+                        break;
+                    }
+
                     clients.Add(client);
                 }
 
@@ -86,55 +93,15 @@ public class Server
         try
         {
             using (NetworkStream stream = client.GetStream())
+            using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
             {
-                byte[] buffer = new byte[8192];
-                StringBuilder pending = new StringBuilder();
-
-                while (running)
+                while (running && reader.ReadLine() is string message)
                 {
-                    int bytesRead = stream.Read(
-                        buffer, 0, buffer.Length
-                    );
+                    if (string.IsNullOrWhiteSpace(message))
+                        continue;
 
-                    if (bytesRead <= 0)
-                        break;
-
-                    pending.Append(
-                        Encoding.UTF8.GetString(
-                            buffer, 0, bytesRead
-                        )
-                    );
-
-                    string accumulated = pending.ToString();
-                    int newlineIndex;
-
-                    while (
-                        (newlineIndex = accumulated.IndexOf('\n')) >= 0
-                    )
-                    {
-                        string message = accumulated
-                            .Substring(0, newlineIndex)
-                            .Trim();
-
-                        accumulated = accumulated.Substring(
-                            newlineIndex + 1
-                        );
-
-                        if (!string.IsNullOrEmpty(message))
-                        {
-                            unityMain.UpdateTrackingData(message);
-
-                            byte[] response =
-                                Encoding.UTF8.GetBytes("ACK");
-
-                            stream.Write(
-                                response, 0, response.Length
-                            );
-                        }
-                    }
-
-                    pending.Clear();
-                    pending.Append(accumulated);
+                    unityMain.UpdateTrackingData(message);
+                    stream.Write(Acknowledgment, 0, Acknowledgment.Length);
                 }
             }
         }
@@ -176,6 +143,27 @@ public enum TrackingSide
     Left
 }
 
+[Serializable]
+public sealed class PoseFrame
+{
+    public string frame;
+    public int width;
+    public int height;
+    public PoseLandmark[] joints;
+}
+
+[Serializable]
+public sealed class PoseLandmark
+{
+    public string name;
+    public float x;
+    public float y;
+    public float z;
+    public float visibility;
+
+    public bool IsVisible => visibility > 0.5f;
+}
+
 public class test : MonoBehaviour
 {
     [Header("Tracking Parameters")]
@@ -186,9 +174,7 @@ public class test : MonoBehaviour
     public float smoothSpeed = 25f;
 
     [Header("Video Feed")]
-    public RawImage videoDisplay;
-    private Texture2D videoTexture;
-
+    [SerializeField] private WebcamFeed webcamFeed;
 
     [Header("Body Side Selection")]
 
@@ -233,13 +219,6 @@ public class test : MonoBehaviour
 
     private void Start()
     {
-
-    if (videoDisplay != null)
-        {
-            videoTexture = new Texture2D(2, 2);
-            videoDisplay.texture = videoTexture;
-        }
-
         previousSide = displayedSide;
 
         ConfigureTrackingSide();
@@ -287,6 +266,9 @@ public class test : MonoBehaviour
 
     private void SwitchTrackingSide()
     {
+        if (webcamFeed != null)
+            webcamFeed.ClearPose();
+
         // Remove joints belonging to the previous side.
         foreach (Transform joint in spawnedJoints.Values)
         {
@@ -323,141 +305,132 @@ public class test : MonoBehaviour
         }
     }
 
-        private void Update()
+    private void Update()
     {
-        // Detect changes made in the Inspector.
         if (displayedSide != previousSide)
-        {
             SwitchTrackingSide();
-        }
 
-        if (Keyboard.current != null &&
+        if (webcamFeed == null && Keyboard.current != null &&
             Keyboard.current.rKey.wasPressedThisFrame)
         {
             isCalibrated = false;
             Debug.Log("Skeleton recalibration requested.");
         }
 
-        string localCopy;
-
+        string message;
         lock (queueLock)
         {
-            localCopy = latestMessage;
+            message = latestMessage;
             latestMessage = "";
         }
 
-        if (string.IsNullOrEmpty(localCopy))
+        if (string.IsNullOrEmpty(message))
             return;
-
-        // Extract "frame" Base64 JPEG and render to RawImage
-        int frameKeyIdx = localCopy.IndexOf("\"frame\":");
-        if (frameKeyIdx >= 0)
-        {
-            int quoteStart = localCopy.IndexOf('"', frameKeyIdx + 8) + 1;
-            int quoteEnd = localCopy.IndexOf('"', quoteStart);
-
-            if (quoteStart > 0 && quoteEnd > quoteStart && videoTexture != null)
-            {
-                string base64Jpg = localCopy.Substring(quoteStart, quoteEnd - quoteStart);
-                byte[] jpgBytes = Convert.FromBase64String(base64Jpg);
-                videoTexture.LoadImage(jpgBytes);
-            }
-
-            // Strip "frame" so ParseTrackingData sees the exact JSON format it expects
-            int commaBefore = localCopy.LastIndexOf(',', frameKeyIdx);
-            if (commaBefore >= 0)
-            {
-                localCopy = localCopy.Remove(commaBefore, (quoteEnd + 1) - commaBefore);
-            }
-            else
-            {
-                // Only "frame" was sent (no human pose detected in this frame)
-                return;
-            }
-        }
 
         try
         {
-            Dictionary<string, Vector3> receivedJoints =
-                ParseTrackingData(localCopy);
+            PoseFrame frame = JsonUtility.FromJson<PoseFrame>(message);
+            if (frame?.joints == null)
+            {
+                if (webcamFeed == null)
+                    ApplyWorldPose(ParseTrackingData(message));
 
-            string hipName = displayedSide + " Hip";
-
-            if (!receivedJoints.ContainsKey(hipName))
                 return;
-
-            // Save the initial hip position only once.
-            if (!isCalibrated)
-            {
-                initialHipPosition = receivedJoints[hipName];
-                isCalibrated = true;
-
-                Debug.Log(
-                    "Calibrated " + hipName +
-                    " at " + initialHipPosition
-                );
             }
 
-            foreach (var joint in receivedJoints)
+            if (webcamFeed != null)
             {
-                string jointName = joint.Key;
-
-                if (!allowedJoints.Contains(jointName))
-                    continue;
-
-                Vector3 centeredPosition =
-                    joint.Value - initialHipPosition;
-
-                Vector3 targetPosition = new Vector3(
-                    centeredPosition.x * movementScale,
-                    centeredPosition.y * movementScale,
-                    centeredPosition.z * depthScale
-                );
-
-                targetPosition += skeletonOffset;
-
-                if (!spawnedJoints.ContainsKey(jointName))
-                {
-                    if (jointPrefab == null)
-                    {
-                        Debug.LogError(
-                            "Joint Prefab is not assigned!"
-                        );
-                        return;
-                    }
-
-                    GameObject obj = Instantiate(
-                        jointPrefab,
-                        targetPosition,
-                        Quaternion.identity
-                    );
-
-                    obj.name = jointName;
-                    obj.transform.parent = transform;
-
-                    spawnedJoints[jointName] = obj.transform;
-                }
-                else
-                {
-                    spawnedJoints[jointName].position =
-                        Vector3.Lerp(
-                            spawnedJoints[jointName].position,
-                            targetPosition,
-                            Mathf.Clamp01(
-                                Time.deltaTime * smoothSpeed
-                            )
-                        );
-                }
+                webcamFeed.ShowFrame(frame, allowedJoints, boneConnections, lineColor);
+                return;
             }
 
-            DrawSkeletonBones();
+            var receivedJoints = new Dictionary<string, Vector3>();
+            foreach (PoseLandmark joint in frame.joints)
+            {
+                receivedJoints[joint.name] = new Vector3(
+                    (int)(joint.x * frame.width), (int)((1f - joint.y) * frame.height), joint.z);
+            }
+
+            ApplyWorldPose(receivedJoints);
         }
         catch (Exception e)
         {
-            Debug.LogWarning(
-                "Tracking data parsing error: " + e.Message
+            Debug.LogWarning("Tracking frame could not be read: " + e.Message);
+        }
+    }
+
+    private void ApplyWorldPose(Dictionary<string, Vector3> receivedJoints)
+    {
+        string hipName = displayedSide + " Hip";
+
+        if (!receivedJoints.ContainsKey(hipName))
+            return;
+
+        // Save the initial hip position only once.
+        if (!isCalibrated)
+        {
+            initialHipPosition = receivedJoints[hipName];
+            isCalibrated = true;
+
+            Debug.Log(
+                "Calibrated " + hipName +
+                " at " + initialHipPosition
             );
         }
+
+        foreach (var joint in receivedJoints)
+        {
+            string jointName = joint.Key;
+
+            if (!allowedJoints.Contains(jointName))
+                continue;
+
+            Vector3 centeredPosition =
+                joint.Value - initialHipPosition;
+
+            Vector3 targetPosition = new Vector3(
+                centeredPosition.x * movementScale,
+                centeredPosition.y * movementScale,
+                centeredPosition.z * depthScale
+            );
+
+            targetPosition += skeletonOffset;
+
+            if (!spawnedJoints.ContainsKey(jointName))
+            {
+                if (jointPrefab == null)
+                {
+                    Debug.LogError(
+                        "Joint Prefab is not assigned!"
+                    );
+                    return;
+                }
+
+                GameObject obj = Instantiate(
+                    jointPrefab,
+                    targetPosition,
+                    Quaternion.identity
+                );
+
+                obj.name = jointName;
+                obj.transform.parent = transform;
+
+                spawnedJoints[jointName] = obj.transform;
+            }
+            else
+            {
+                spawnedJoints[jointName].position =
+                    Vector3.Lerp(
+                        spawnedJoints[jointName].position,
+                        targetPosition,
+                        Mathf.Clamp01(
+                            Time.deltaTime * smoothSpeed
+                        )
+                    );
+            }
+        }
+
+        DrawSkeletonBones();
     }
 
     private Dictionary<string, Vector3> ParseTrackingData(

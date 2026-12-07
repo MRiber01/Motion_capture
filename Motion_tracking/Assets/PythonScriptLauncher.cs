@@ -8,17 +8,23 @@ using System.IO;
 
 public class PythonScriptLauncher : MonoBehaviour
 {
+    private const string DefaultSender = "mediapipe_sender.py";
+
     [Serializable]
     public class PythonScript
     {
         public string name;
-        public string path;
+        public string path = DefaultSender;
         public string arguments;
         public bool launchOnStart = true;
     }
 
-    public string pythonExecutable = "python";
-    public List<PythonScript> scripts = new List<PythonScript>();
+    [Tooltip("Leave empty to use the project's virtual environment or Python on PATH.")]
+    public string pythonExecutable;
+    public List<PythonScript> scripts = new List<PythonScript>
+    {
+        new PythonScript { name = "MediaPipe Sender", arguments = "--no-preview" }
+    };
     public float startupDelay = 1f;
     public bool stopOnExit = true;
 
@@ -41,21 +47,18 @@ public class PythonScriptLauncher : MonoBehaviour
         if (string.IsNullOrWhiteSpace(script.path))
             return;
 
-        string path = Path.IsPathRooted(script.path)
-            ? script.path
-            : Path.GetFullPath(Path.Combine(Application.dataPath, "..", script.path));
-
-        if (!File.Exists(path))
-        {
-            UnityEngine.Debug.LogError($"Python script not found: {path}");
-            return;
-        }
-
         try
         {
+            string path = FindProjectFile(script.path);
+            if (path == null)
+            {
+                UnityEngine.Debug.LogError($"Python script '{script.path}' was not found in the Unity project or its parent directory.");
+                return;
+            }
+
             var info = new ProcessStartInfo
             {
-                FileName = pythonExecutable,
+                FileName = ResolvePython(Path.GetDirectoryName(path)),
                 Arguments = $"\"{path}\" {script.arguments}",
                 WorkingDirectory = Path.GetDirectoryName(path),
                 UseShellExecute = false,
@@ -73,6 +76,41 @@ public class PythonScriptLauncher : MonoBehaviour
         {
             UnityEngine.Debug.LogError($"Failed to start {script.name}: {e.Message}");
         }
+    }
+
+    private static string FindProjectFile(string path)
+    {
+        if (Path.IsPathRooted(path))
+            return File.Exists(path) ? path : null;
+
+        string projectPath = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+        string projectFile = Path.GetFullPath(Path.Combine(projectPath, path));
+        if (File.Exists(projectFile))
+            return projectFile;
+
+        string parent = Path.GetDirectoryName(projectPath);
+        if (parent == null)
+            return null;
+
+        string parentFile = Path.GetFullPath(Path.Combine(parent, path));
+        return File.Exists(parentFile) ? parentFile : null;
+    }
+
+    private string ResolvePython(string scriptDirectory)
+    {
+        if (!string.IsNullOrWhiteSpace(pythonExecutable))
+            return pythonExecutable;
+
+        bool windows = Application.platform == RuntimePlatform.WindowsEditor ||
+            Application.platform == RuntimePlatform.WindowsPlayer;
+        string venvPython = windows
+            ? Path.Combine(".venv", "Scripts", "python.exe")
+            : Path.Combine(".venv", "bin", "python");
+        string besideScript = Path.Combine(scriptDirectory, venvPython);
+        if (File.Exists(besideScript))
+            return besideScript;
+
+        return FindProjectFile(venvPython) ?? (windows ? "python" : "python3");
     }
 
     private void StopProcesses()

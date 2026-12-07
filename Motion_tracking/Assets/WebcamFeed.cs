@@ -1,49 +1,94 @@
+using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
-[RequireComponent(typeof(RawImage))]
+[RequireComponent(typeof(RawImage), typeof(AspectRatioFitter), typeof(RectMask2D))]
 public class WebcamFeed : MonoBehaviour
 {
-    public int deviceIndex = 0;
-    public int requestedWidth = 1280;
-    public int requestedHeight = 720;
-    public int requestedFPS = 30;
+    [SerializeField] private FootJointContacts footJointContacts;
 
-    private WebCamTexture webcamTexture;
+    private RawImage image;
+    private AspectRatioFitter aspectFitter;
+    private PoseOverlay overlay;
+    private Texture2D texture;
 
-    void Start()
+    private void Awake()
     {
-        WebCamDevice[] devices = WebCamTexture.devices;
+        image = GetComponent<RawImage>();
+        aspectFitter = GetComponent<AspectRatioFitter>();
+        texture = new Texture2D(2, 2, TextureFormat.RGB24, false);
+        image.texture = texture;
+        image.enabled = false;
 
-        if (devices.Length == 0)
-        {
-            Debug.LogWarning("No webcam detected.");
-            return;
-        }
-
-        // Logs all available cameras so you can easily find your OBS/virtual cam index
-        for (int i = 0; i < devices.Length; i++)
-        {
-            Debug.Log($"Camera [{i}]: {devices[i].name}");
-        }
-
-        int index = Mathf.Clamp(deviceIndex, 0, devices.Length - 1);
-        webcamTexture = new WebCamTexture(
-            devices[index].name,
-            requestedWidth,
-            requestedHeight,
-            requestedFPS
-        );
-
-        GetComponent<RawImage>().texture = webcamTexture;
-        webcamTexture.Play();
+        GameObject overlayObject = new GameObject(
+            "Pose Overlay", typeof(RectTransform), typeof(CanvasRenderer), typeof(PoseOverlay));
+        overlay = overlayObject.GetComponent<PoseOverlay>();
+        overlay.raycastTarget = false;
+        overlay.FootContacts = footJointContacts;
+        RectTransform overlayRect = overlay.rectTransform;
+        overlayRect.SetParent(image.rectTransform, false);
+        overlayRect.anchorMin = Vector2.zero;
+        overlayRect.anchorMax = Vector2.one;
+        overlayRect.offsetMin = Vector2.zero;
+        overlayRect.offsetMax = Vector2.zero;
     }
 
-    void OnDestroy()
+    public void ShowFrame(
+        PoseFrame frame,
+        HashSet<string> allowedJoints,
+        IReadOnlyList<Tuple<string, string>> bones,
+        Color color)
     {
-        if (webcamTexture != null && webcamTexture.isPlaying)
+        if (string.IsNullOrEmpty(frame.frame) || !texture.LoadImage(Convert.FromBase64String(frame.frame)))
+            return;
+
+        float aspectRatio = (float)texture.width / texture.height;
+        if (aspectRatio != aspectFitter.aspectRatio)
+            aspectFitter.aspectRatio = aspectRatio;
+
+        image.enabled = true;
+        overlay.SetPose(frame.joints, allowedJoints, bones, color);
+        if (footJointContacts != null && footJointContacts.isActiveAndEnabled)
+            footJointContacts.SetPose(frame.joints, image.rectTransform);
+    }
+
+    internal static Vector2 ImageToLocalPoint(Rect rect, Vector2 point)
+    {
+        // MediaPipe starts at the top-left of the mirrored image. Unity UI's Y axis points up.
+        return new Vector2(rect.xMin + point.x * rect.width, rect.yMax - point.y * rect.height);
+    }
+
+    public void ClearPose()
+    {
+        overlay.ClearPose();
+    }
+
+    private void OnEnable()
+    {
+        if (footJointContacts != null)
+            footJointContacts.ContactsChanged += RefreshOverlay;
+    }
+
+    private void OnDisable()
+    {
+        if (footJointContacts != null)
         {
-            webcamTexture.Stop();
+            footJointContacts.ContactsChanged -= RefreshOverlay;
+            footJointContacts.ClearPose();
         }
+    }
+
+    private void RefreshOverlay()
+    {
+        if (overlay != null)
+            overlay.SetVerticesDirty();
+    }
+
+    private void OnDestroy()
+    {
+        Destroy(texture);
+        if (overlay != null)
+            Destroy(overlay.gameObject);
     }
 }

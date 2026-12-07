@@ -1,8 +1,13 @@
 
+import argparse
+import base64
+import json
+import socket
+from time import monotonic
+
 import cv2
 import mediapipe as mp
-import socket
-import json
+from pose_stabilizer import PoseStabilizer
 
 # ============================================================
 # 1. NETWORK CONFIGURATION
@@ -10,6 +15,10 @@ import json
 
 TARGET_HOST = "127.0.0.1"
 TARGET_PORT = 5000
+
+parser = argparse.ArgumentParser(description="Send live MediaPipe tracking frames to Unity.")
+parser.add_argument("--no-preview", action="store_true", help="Display the webcam in Unity only.")
+show_preview = not parser.parse_args().no_preview
 
 print("Attempting connection to Unity TCP Server...")
 
@@ -75,6 +84,33 @@ CONNECTIONS = [
 RIGHT_COLOR = (0, 255, 0)
 LEFT_COLOR = (255, 180, 0)
 
+
+def draw_preview(frame, joints):
+    height, width = frame.shape[:2]
+    points = {}
+    for joint in joints:
+        if joint["visibility"] <= 0.5:
+            continue
+
+        name = joint["name"]
+        x = int(joint["x"] * width)
+        y = int(joint["y"] * height)
+        points[name] = (x, y)
+        color = RIGHT_COLOR if name.startswith("Right") else LEFT_COLOR
+        cv2.circle(frame, (x, y), 5, color, -1)
+        cv2.putText(frame, name, (x + 8, y - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1)
+
+    for name_a, name_b in CONNECTIONS:
+        if name_a in points and name_b in points:
+            color = RIGHT_COLOR if name_a.startswith("Right") else LEFT_COLOR
+            cv2.line(frame, points[name_a], points[name_b], color, 2)
+
+    cv2.putText(frame, "Tracking: BOTH SIDES", (10, 30), cv2.FONT_HERSHEY_SIMPLEX,
+                0.7, (255, 255, 255), 2)
+    cv2.imshow("MediaPipe Pose Tracking", frame)
+    return cv2.waitKey(1) & 0xFF == ord("q")
+
+
 # ============================================================
 # 3. CAMERA INITIALIZATION
 # ============================================================
@@ -111,11 +147,13 @@ if cap is None:
 
 frame_count = 0
 TEXT_UPDATE_INTERVAL = 60
+stabilizer = PoseStabilizer()
 
 print("Tracking started.")
 print("Sending BOTH sides to Unity.")
 print("Unity Inspector controls which side is displayed.")
-print("Press Q in the camera window to stop.")
+if show_preview:
+    print("Press Q in the camera window to stop.")
 
 try:
     while cap.isOpened():
@@ -125,6 +163,7 @@ try:
         if not success:
             continue
 
+        captured_at = monotonic()
         frame_count += 1
 
         # Mirror the webcam preview.
@@ -139,139 +178,44 @@ try:
 
         rgb_frame.flags.writeable = False
         results = pose.process(rgb_frame)
+        # Encode the mirrored image before drawing the OpenCV annotations.
+        encoded, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        if not encoded:
+            continue
 
+        joints = []
         if results.pose_landmarks:
-
             landmarks = results.pose_landmarks.landmark
-
-            data_packet = {}
-            screen_points = {}
-            visibility_values = {}
-
-            # Extract all 12 joints.
             for joint_name, joint_id in JOINTS.items():
-
                 landmark = landmarks[joint_id.value]
+                joints.append({
+                    "name": joint_name,
+                    "x": landmark.x,
+                    "y": landmark.y,
+                    "z": landmark.z,
+                    "visibility": landmark.visibility,
+                })
 
-                # Coordinates sent to Unity.
-                cx = int(landmark.x * w)
-                cy = int((1.0 - landmark.y) * h)
-                cz = float(landmark.z)
+        joints = stabilizer.update(joints, captured_at, w / h)
 
-                data_packet[joint_name] = [
-                    cx,
-                    cy,
-                    cz
-                ]
+        # Keep the preview moving when no person is detected.
+        message = json.dumps({
+            "frame": base64.b64encode(jpeg).decode("ascii"),
+            "width": w,
+            "height": h,
+            "joints": joints,
+        }, separators=(",", ":"), allow_nan=False)
+        client.sendall((message + "\n").encode("utf-8"))
+        if not client.recv(128):
+            raise ConnectionError("Unity disconnected.")
 
-                # Coordinates for webcam preview.
-                screen_x = int(landmark.x * w)
-                screen_y = int(landmark.y * h)
-
-                screen_points[joint_name] = (
-                    screen_x,
-                    screen_y
-                )
-
-                visibility_values[joint_name] = (
-                    landmark.visibility
-                )
-
-                # Draw visible joints.
-                if landmark.visibility > 0.5:
-
-                    color = (
-                        RIGHT_COLOR
-                        if joint_name.startswith("Right")
-                        else LEFT_COLOR
-                    )
-
-                    cv2.circle(
-                        frame,
-                        (screen_x, screen_y),
-                        5,
-                        color,
-                        -1
-                    )
-
-                    cv2.putText(
-                        frame,
-                        joint_name,
-                        (screen_x + 8, screen_y - 8),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.4,
-                        color,
-                        1
-                    )
-
-            # Draw both sides of the skeleton.
-            for joint_a, joint_b in CONNECTIONS:
-
-                if (
-                    visibility_values[joint_a] <= 0.5
-                    or visibility_values[joint_b] <= 0.5
-                ):
-                    continue
-
-                point_a = screen_points[joint_a]
-                point_b = screen_points[joint_b]
-
-                color = (
-                    RIGHT_COLOR
-                    if joint_a.startswith("Right")
-                    else LEFT_COLOR
-                )
-
-                cv2.line(
-                    frame,
-                    point_a,
-                    point_b,
-                    color,
-                    2
-                )
-
-            # Send all 12 joints in one JSON packet.
-            message = json.dumps(data_packet) + "\n"
-
-            client.sendall(message.encode("utf-8"))
-
-            # Wait for Unity acknowledgment.
-            ack = client.recv(128)
-
-            if not ack:
-                raise ConnectionError(
-                    "Unity disconnected."
-                )
-
-            if frame_count % TEXT_UPDATE_INTERVAL == 0:
-                print(
-                    f"Frame: {frame_count} | "
-                    f"Tracking: BOTH SIDES | "
-                    f"Joints transmitted: {len(data_packet)}"
-                )
-
-        else:
-            if frame_count % TEXT_UPDATE_INTERVAL == 0:
+        if frame_count % TEXT_UPDATE_INTERVAL == 0:
+            if joints:
+                print(f"Frame: {frame_count} | Tracking: BOTH SIDES | Joints transmitted: {len(joints)}")
+            else:
                 print("Searching for human pose...")
 
-        # Display webcam preview.
-        cv2.putText(
-            frame,
-            "Tracking: BOTH SIDES",
-            (10, 30),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.7,
-            (255, 255, 255),
-            2
-        )
-
-        cv2.imshow(
-            "MediaPipe Pose Tracking",
-            frame
-        )
-
-        # Press Q to close the tracking window.
-        if cv2.waitKey(1) & 0xFF == ord("q"):
+        if show_preview and draw_preview(frame, joints):
             print("Tracking stopped by user.")
             break
 
@@ -285,6 +229,7 @@ finally:
     cap.release()
     pose.close()
     client.close()
-    cv2.destroyAllWindows()
+    if show_preview:
+        cv2.destroyAllWindows()
 
     print("Tracking connections closed.")
